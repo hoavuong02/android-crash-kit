@@ -9,7 +9,7 @@
       "name": "crash-kit",
       "source": "./",
       "description": "Android crash and ANR fixing kit driven by Firebase Crashlytics links.",
-      "version": "0.2.0"
+      "version": "0.2.1"
     }
   ]
 }

@@ -444,3 +444,7 @@ Rủi ro: script dựa vào API nội bộ của firebase-tools (`lib/crashlytic
 - [ANR at MessageQueue.nativePollOnce](https://stackoverflow.com/questions/71478162/anr-at-android-os-messagequeue-nativepollonce) (StackOverflow)
 - [AI assistance for Crashlytics via MCP](https://firebase.google.com/docs/crashlytics/ai-assistance-mcp) (Firebase)
 - [android/skills: anr-audit-and-fix](https://github.com/android/skills/tree/main/performance/anr-audit-and-fix) (Google)
+
+## Giấy phép
+
+MIT, dùng miễn phí. Xem [LICENSE](LICENSE).

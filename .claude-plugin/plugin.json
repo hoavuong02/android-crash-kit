@@ -1,11 +1,11 @@
 {
   "name": "crash-kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Diagnose, reproduce and fix Android crashes and ANRs starting from a Firebase Crashlytics link. Checks its tool dependencies on first use and installs them per project only with consent.",
   "author": {
     "name": "Tevo"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "keywords": [
     "android",
     "crashlytics",

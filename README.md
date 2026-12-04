@@ -40,25 +40,29 @@ Không cần cài sẵn plugin Firebase, android-skills hay Maestro. Kit tự ki
 
 ## 2. Cài kit vào Claude Code (làm 1 lần trên mỗi máy)
 
-### 2.1 Từ thư mục trên máy
+### 2.1 Từ GitHub (cách chính)
 
 ```bash
-claude plugin marketplace add "/home/pc/Android Projects/android-crash-kit"
+claude plugin marketplace add hoavuong02/android-crash-kit
 claude plugin install crash-kit@tevo-crash-kit
 ```
 
-### 2.2 Từ Git repo (khi kit đã được push lên GitHub)
+Repo: https://github.com/hoavuong02/android-crash-kit
+
+### 2.2 Từ thư mục local (chỉ khi phát triển kit)
 
 ```bash
-claude plugin marketplace add <github-org>/<repo>      # ví dụ: tevo-studio/android-crash-kit
+claude plugin marketplace add "/đường/dẫn/tới/android-crash-kit"
 claude plugin install crash-kit@tevo-crash-kit
 ```
+
+Một máy chỉ nên có một nguồn cho marketplace `tevo-crash-kit`. Muốn đổi nguồn: `claude plugin marketplace remove tevo-crash-kit`, rồi add lại.
 
 ### 2.3 Kiểm tra
 
 ```bash
 claude plugin list                                    # thấy: crash-kit@tevo-crash-kit, Status: enabled
-claude plugin details crash-kit@tevo-crash-kit        # 6 skills, 1 agent
+claude plugin details crash-kit@tevo-crash-kit        # 8 skills, 1 agent
 ```
 
 Kit được cài ở **user scope**, nên dùng được cho mọi project.
@@ -316,6 +320,14 @@ Chi tiết các workflow xem [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
 ## 6. Cập nhật, chỉnh sửa và tối ưu kit
 
 ### 6.1 Cập nhật bản cài sau khi sửa kit
+
+Kit cài từ GitHub, nên mỗi lần sửa phải commit và push lên `main` trước:
+
+```bash
+git add -A && git commit -m "..." && git push
+```
+
+Rồi trên mỗi máy dùng kit:
 
 ```bash
 claude plugin marketplace update tevo-crash-kit

@@ -1,0 +1,72 @@
+{
+  "comment": "Tools crash-kit needs. Nothing here is installed together with the kit. /crash-kit:setup checks each entry, asks the user, installs missing ones at local scope of the current project and records them in ~/.claude/crash-kit/ledger.json. Tools found already installed are reused and never removed by the kit.",
+  "deps": [
+    {
+      "id": "firebase",
+      "title": "Firebase plugin (Crashlytics MCP + Firebase skills)",
+      "required": true,
+      "purpose": "Crashlytics MCP tools: issues, events, reports, notes, close issue.",
+      "kind": "plugin",
+      "plugin": "firebase@firebase",
+      "marketplace": { "name": "firebase", "source": "firebase/agent-skills" },
+      "latest": { "githubPluginJson": "firebase/agent-skills" },
+      "detect": { "pluginPrefix": "firebase@", "mcpMatch": ["firebase-tools", "mcp"] }
+    },
+    {
+      "id": "android-skills",
+      "title": "Google Android skills (anr-audit-and-fix, android-profiler, r8-analyzer)",
+      "required": true,
+      "purpose": "Official ANR trace guide + report template, Perfetto recording/analysis, R8 keep-rule analysis.",
+      "kind": "plugin",
+      "plugin": "android-skills@android-skills",
+      "marketplace": { "name": "android-skills", "source": "android/skills" },
+      "latest": { "githubPluginJson": "android/skills" },
+      "detect": { "pluginPrefix": "android-skills@", "skills": ["anr-audit-and-fix"] }
+    },
+    {
+      "id": "android-dev",
+      "title": "android-dev MCP (ADB)",
+      "required": true,
+      "purpose": "Device control: logcat, ANR traces, crash dumps, bugreport, tap/swipe/text, UI dump, screen record.",
+      "kind": "mcp",
+      "name": "android-dev",
+      "npm": "android-dev-mcp-server",
+      "command": "npx",
+      "args": ["-y", "android-dev-mcp-server@{version}"],
+      "env": { "ANDROID_HOME": "{androidHome}" },
+      "latest": { "npm": "android-dev-mcp-server" },
+      "detect": { "mcpMatch": ["android-dev-mcp-server"] }
+    },
+    {
+      "id": "maestro-cli",
+      "title": "Maestro CLI",
+      "required": false,
+      "purpose": "Scripted, repeatable reproduction flows (needed by the Maestro MCP).",
+      "kind": "cli",
+      "binary": "maestro",
+      "extraPaths": ["~/.maestro/bin"],
+      "versionArgs": ["--version"],
+      "install": "curl -fsSL https://get.maestro.mobile.dev | bash",
+      "installDir": "~/.maestro",
+      "latest": { "githubRelease": "mobile-dev-inc/maestro", "tagPrefix": "cli-" }
+    },
+    {
+      "id": "maestro-mcp",
+      "title": "Maestro MCP",
+      "required": false,
+      "requires": ["maestro-cli"],
+      "purpose": "Lets the agent inspect the screen hierarchy and run Maestro flows on the device.",
+      "kind": "mcp",
+      "name": "maestro",
+      "command": "{maestroBin}",
+      "args": ["mcp", "--no-viewer"],
+      "detect": { "mcpMatch": ["maestro", "mcp"] }
+    }
+  ],
+  "tools": [
+    { "id": "node", "required": true, "purpose": "Runs kit scripts and firebase-tools" },
+    { "id": "adb", "required": true, "purpose": "Device access" },
+    { "id": "java", "required": false, "purpose": "Gradle builds and Maestro" },
+    { "id": "firebase-login", "required": true, "purpose": "Crashlytics API access (npx firebase-tools login)" }
+  ]
+}

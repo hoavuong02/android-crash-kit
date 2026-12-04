@@ -1,0 +1,28 @@
+{
+  "name": "projects/1/apps/1:1:android:x/events/BBB_1",
+  "eventId": "BBB_1",
+  "eventTime": "2026-12-03T07:03:00Z",
+  "issue": { "id": "abc", "title": "T", "subtitle": "S", "errorType": "FATAL" },
+  "device": { "displayName": "samsung (SM-A057F)" },
+  "operatingSystem": { "displayName": "Android (14)" },
+  "version": { "displayName": "1.0.7 (35)" },
+  "processState": "FOREGROUND",
+  "breadcrumbs": [{ "eventTime": "2026-12-03T07:02:54Z", "title": "screen_view", "params": { "firebase_screen_class": "LanguageActivity" } }],
+  "exceptions": [
+    {
+      "type": "android.view.InflateException",
+      "exceptionMessage": "Binary XML file line #18 in com.demo.app:layout/item_language",
+      "frames": [{ "symbol": "android.view.LayoutInflater.inflate", "file": "LayoutInflater.java", "line": "539" }]
+    },
+    {
+      "type": "android.content.res.Resources$NotFoundException",
+      "exceptionMessage": "Resource ID #0x7f080123",
+      "nested": true,
+      "frames": [
+        { "symbol": "android.content.res.ResourcesImpl.getValue", "file": "ResourcesImpl.java", "line": "296" },
+        { "symbol": "com.demo.app.databinding.ItemLanguageBinding.inflate", "file": "ItemLanguageBinding.java", "line": "64", "owner": "DEVELOPER", "blamed": true }
+      ]
+    }
+  ],
+  "threads": []
+}

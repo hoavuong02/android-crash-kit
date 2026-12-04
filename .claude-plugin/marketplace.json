@@ -1,0 +1,15 @@
+{
+  "name": "tevo-crash-kit",
+  "description": "Tevo internal marketplace for crash-kit (Android crash and ANR fixing).",
+  "owner": {
+    "name": "Tevo"
+  },
+  "plugins": [
+    {
+      "name": "crash-kit",
+      "source": "./",
+      "description": "Android crash and ANR fixing kit driven by Firebase Crashlytics links.",
+      "version": "0.2.0"
+    }
+  ]
+}

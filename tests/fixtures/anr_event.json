@@ -1,0 +1,38 @@
+{
+  "name": "projects/1/apps/1:1:android:x/events/AAA_1",
+  "eventId": "AAA_1",
+  "eventTime": "2026-11-30T06:01:42Z",
+  "issue": { "id": "80e53a845d7007a8b5de4fd3e280d782", "title": "com.demo.app.MyApp.initIap", "subtitle": "ANR triggered by slow operations in main thread", "errorType": "ANR" },
+  "device": { "displayName": "OPPO (CPH2471)" },
+  "operatingSystem": { "displayName": "Unknown (12)" },
+  "version": { "displayName": "1.0.7 (35)" },
+  "processState": "BACKGROUND",
+  "buildStamp": "repositories {\n  system: GIT\n  revision: \"e408513241c7efba24fc9ed9ca679144d224e542\"\n}",
+  "blameFrame": { "symbol": "com.demo.app.MyApp.initIap", "file": "MyApp.kt", "line": "144", "owner": "DEVELOPER", "blamed": true },
+  "threads": [
+    {
+      "name": "main", "threadId": "1", "threadState": "THREAD_STATE_RUNNABLE", "blamed": true,
+      "frames": [
+        { "symbol": "com.revenuecat.purchases.Purchases$Companion.configure", "file": "Purchases.kt", "line": "1074", "owner": "THIRD_PARTY" },
+        { "symbol": "com.demo.app.MyApp.initIap", "file": "MyApp.kt", "line": "144", "owner": "DEVELOPER", "blamed": true },
+        { "symbol": "android.app.ActivityThread.handleBindApplication", "file": "ActivityThread.java", "line": "7103" }
+      ]
+    },
+    {
+      "name": "AsyncTask #1", "threadId": "14", "threadState": "THREAD_STATE_BLOCKED",
+      "frames": [{ "symbol": "com.google.android.gms.ads.identifier.AdvertisingIdClient.getAdvertisingIdInfo", "owner": "THIRD_PARTY" }]
+    },
+    {
+      "name": "Signal Catcher", "threadId": "2", "threadState": "THREAD_STATE_RUNNABLE",
+      "frames": [{ "symbol": "art::DumpNativeStack", "library": "libart.so" }]
+    },
+    {
+      "name": "pool-idle", "threadId": "20", "threadState": "THREAD_STATE_WAITING",
+      "frames": [{ "symbol": "jdk.internal.misc.Unsafe.park" }]
+    },
+    {
+      "name": "Binder:8458_1", "threadId": "12", "threadState": "THREAD_STATE_NATIVE_RUNNABLE",
+      "frames": [{ "symbol": "__ioctl", "library": "libc.so" }]
+    }
+  ]
+}

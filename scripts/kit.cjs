@@ -6,6 +6,8 @@
 //   node kit.cjs workspace [--project DIR]          add .crash-kit/ to .git/info/exclude
 //   node kit.cjs uninstall [--project DIR | --all] [--self] [--purge]
 //   node kit.cjs ledger
+//   node kit.cjs baseline [--force] [--project DIR]  record dirty files before crash-kit:fix edits anything
+//   node kit.cjs ship-plan [--project DIR]           split fix changes from earlier changes for staging
 //
 // Rules:
 // - Dependencies are installed at *local* scope of the project, only when asked.
@@ -32,7 +34,7 @@ const RC_FILES = ['.bashrc', '.zshrc', '.profile', '.bash_profile', '.zprofile']
 
 // ---------- small helpers ----------
 
-const FLAGS = { project: 'value', json: 'bool', offline: 'bool', all: 'bool', self: 'bool', purge: 'bool' };
+const FLAGS = { project: 'value', json: 'bool', offline: 'bool', all: 'bool', self: 'bool', purge: 'bool', force: 'bool' };
 
 function parseArgs(argv) {
   const out = { _: [], flags: {} };
@@ -718,6 +720,167 @@ function cmdUninstall(root, flags) {
   }
 }
 
+// ---------- baseline / ship-plan ----------
+// crash-kit:fix records the working tree before its first edit. ship-plan then tells the fix's
+// changes apart from changes the user already had, whole files or hunks inside one file.
+
+const BASELINE_MAX_BYTES = 5 * 1024 * 1024;
+
+function git(root, args) {
+  const r = cp.spawnSync('git', args, { cwd: root, maxBuffer: 512 * 1024 * 1024 });
+  return { ok: r.status === 0, status: r.status, out: r.stdout || Buffer.alloc(0), err: String(r.stderr || '').trim() };
+}
+
+function changedPaths(root) {
+  const r = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  if (!r.ok) throw new Error(`git status failed: ${r.err}`);
+  const parts = r.out.toString('utf8').split('\0').filter(Boolean);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    const code = parts[i].slice(0, 2);
+    out.push({ path: parts[i].slice(3), code });
+    if (code[0] === 'R' || code[0] === 'C') i++; // the next entry is the rename source
+  }
+  return out;
+}
+
+function readBuf(file) {
+  try {
+    return fs.readFileSync(file);
+  } catch {
+    return null;
+  }
+}
+
+function sameBuf(a, b) {
+  return a === b || (a !== null && b !== null && a.equals(b));
+}
+
+function shq(s) {
+  return `'${String(s).replace(/'/g, `'\\''`)}'`;
+}
+
+function headOf(root) {
+  const r = git(root, ['rev-parse', 'HEAD']);
+  return r.ok ? r.out.toString().trim() : null;
+}
+
+function cmdBaseline(root, flags) {
+  const dir = path.join(root, '.crash-kit', 'baseline');
+  const metaFile = path.join(dir, 'meta.json');
+  const head = headOf(root);
+  const old = readJson(metaFile, null);
+  // Keep the first baseline of a fix session: later clusters must not count earlier fixes as "before".
+  if (old && old.head === head && !flags.force) {
+    return console.log(`baseline kept: taken ${old.createdAt} at HEAD ${String(head).slice(0, 10)}; ${old.entries.length} paths were dirty before the fixes (--force retakes it)`);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  const entries = [];
+  for (const c of changedPaths(root)) {
+    const buf = readBuf(path.join(root, c.path));
+    const e = { path: c.path, code: c.code, exists: buf !== null };
+    if (buf && buf.length > BASELINE_MAX_BYTES) e.skipped = true;
+    else if (buf) {
+      const copy = path.join(dir, 'files', c.path);
+      fs.mkdirSync(path.dirname(copy), { recursive: true });
+      fs.writeFileSync(copy, buf);
+    }
+    entries.push(e);
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(metaFile, JSON.stringify({ head, createdAt: new Date().toISOString(), entries }, null, 2));
+  console.log(`baseline: HEAD ${String(head).slice(0, 10)}; ${entries.length} paths dirty before the fixes${entries.length ? ': ' + entries.slice(0, 8).map((e) => e.path).join(', ') + (entries.length > 8 ? ', ...' : '') : ''}`);
+}
+
+function cmdShipPlan(root) {
+  const dir = path.join(root, '.crash-kit', 'baseline');
+  const meta = readJson(path.join(dir, 'meta.json'), null);
+  const now = changedPaths(root);
+  if (!meta) {
+    console.log('NO BASELINE: cannot tell the fix changes from changes made before the fix. Changed now:');
+    for (const c of now) console.log(`  ${c.code} ${c.path}`);
+    console.log('Ask the user which files and hunks belong to the fixes.');
+    return;
+  }
+  const head = headOf(root);
+  const planDir = path.join(root, '.crash-kit', 'ship', 'plan');
+  fs.rmSync(planDir, { recursive: true, force: true });
+  const base = new Map(meta.entries.map((e) => [e.path, e]));
+  const nowSet = new Set(now.map((c) => c.path));
+  const fix = [];
+  const before = [];
+  const mixed = [];
+  const ask = [];
+  for (const p of [...new Set([...nowSet, ...base.keys()])].sort()) {
+    const b = base.get(p);
+    if (!b) {
+      fix.push(p);
+      continue;
+    }
+    if (b.skipped) {
+      ask.push(`${p}: larger than ${BASELINE_MAX_BYTES} bytes, not in the baseline`);
+      continue;
+    }
+    const cur = readBuf(path.join(root, p));
+    const was = b.exists ? readBuf(path.join(dir, 'files', p)) : null;
+    if (sameBuf(was, cur)) {
+      before.push(`${p} (${b.code.trim()})`);
+      continue;
+    }
+    if (b.code === '??' || !was || !cur) {
+      ask.push(`${p}: ${b.code === '??' ? 'new before the fix and edited by it' : !cur ? 'deleted during the fix' : 'deleted before the fix and recreated'}; stage it whole or leave it out`);
+      continue;
+    }
+    const headBlob = git(root, ['show', `HEAD:${p}`]);
+    if (!headBlob.ok) {
+      ask.push(`${p}: not in HEAD`);
+      continue;
+    }
+    // HEAD + (baseline -> current) = HEAD with only the fix's edits.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crash-kit-merge-'));
+    const files = ['head', 'baseline', 'current'].map((n) => path.join(tmp, n));
+    fs.writeFileSync(files[0], headBlob.out);
+    fs.writeFileSync(files[1], was);
+    fs.writeFileSync(files[2], cur);
+    const merged = git(root, ['merge-file', '-p', ...files]);
+    const diff = git(root, ['diff', '--no-index', '--no-color', '--', files[1], files[2]]).out.toString();
+    fs.rmSync(tmp, { recursive: true, force: true });
+    if (merged.status !== 0) {
+      ask.push(`${p}: the fix edits overlap the earlier changes (${merged.status > 0 ? merged.status + ' conflicts' : merged.err})`);
+      continue;
+    }
+    if (sameBuf(merged.out, headBlob.out)) {
+      ask.push(`${p}: the fix undid earlier changes; nothing left to stage automatically`);
+      continue;
+    }
+    const staged = path.join(planDir, p);
+    fs.mkdirSync(path.dirname(staged), { recursive: true });
+    fs.writeFileSync(staged, merged.out);
+    fs.writeFileSync(`${staged}.fix.diff`, diff);
+    const lines = diff.split('\n');
+    const plus = lines.filter((l) => l.startsWith('+') && !l.startsWith('+++')).length;
+    const minus = lines.filter((l) => l.startsWith('-') && !l.startsWith('---')).length;
+    const mode = (git(root, ['ls-files', '-s', '--', p]).out.toString().split(' ')[0] || '').trim() || '100644';
+    mixed.push({ p, staged: path.relative(root, staged), plus, minus, mode });
+  }
+
+  console.log(`baseline: taken ${meta.createdAt} at HEAD ${String(meta.head).slice(0, 10)}; ${meta.entries.length} paths were dirty then`);
+  if (meta.head !== head) console.log(`WARNING: HEAD moved to ${String(head).slice(0, 10)} since the baseline; check the plan by hand.`);
+  if (now.some((c) => c.code[0] !== ' ' && c.code[0] !== '?')) console.log('WARNING: the index already has staged changes; `git diff --cached` them before staging more.');
+  if (fix.length) console.log(`\nFix files (clean before the fix), stage by name:\n  git add -- ${fix.map(shq).join(' ')}`);
+  if (mixed.length) {
+    console.log('\nFiles with earlier changes and fix changes, stage only the fix part:');
+    for (const m of mixed) {
+      console.log(`  ${m.p}: fix part +${m.plus} -${m.minus} lines, diff in ${m.staged}.fix.diff`);
+      console.log(`  git update-index --cacheinfo ${m.mode} "$(git hash-object -w -- ${shq(m.staged)})" ${shq(m.p)}`);
+    }
+  }
+  if (before.length) console.log(`\nChanged before the fix and untouched by it, leave out:\n  ${before.join('\n  ')}`);
+  if (ask.length) console.log(`\nAsk the user (cannot split automatically):\n  ${ask.join('\n  ')}`);
+  if (!fix.length && !mixed.length && !ask.length) console.log('\nNo fix changes found.');
+  console.log('\nAfter staging: git diff --cached --stat, and git status --short for what stays unstaged.');
+}
+
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   const [cmd, ...rest] = a._;
@@ -733,8 +896,12 @@ async function main() {
       return cmdUninstall(root, a.flags);
     case 'ledger':
       return console.log(JSON.stringify(loadLedger(), null, 2));
+    case 'baseline':
+      return cmdBaseline(root, a.flags);
+    case 'ship-plan':
+      return cmdShipPlan(root);
     default:
-      console.log('usage: kit.cjs check|install|workspace|uninstall|ledger');
+      console.log('usage: kit.cjs check|install|workspace|uninstall|ledger|baseline|ship-plan');
       process.exitCode = 2;
   }
 }

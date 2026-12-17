@@ -25,9 +25,9 @@ Use this instead of fixing by hand. The triage report is `.crash-kit/triage/<dat
 ## 0. Preflight
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline --json
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline
 ```
-- If `ready` is true and `workspace.ignored` is true, print one status line and continue.
+- If it prints `Ready:   yes` and `Artifacts: ... (git-ignored)`, print one status line and continue.
 - Otherwise invoke the `crash-kit:setup` skill, then resume.
 - If the user declines a tool, continue in degraded mode and say what is lost:
   - No device: no repro.
@@ -35,6 +35,14 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline --json
   - No Firebase MCP: notes go through the script.
 
 Read `.crash-kit/project-notes.md` if it exists.
+
+Before the first edit, record the working tree, so `crash-kit:ship` can tell your changes from changes the user already had:
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" baseline
+```
+- It copies every dirty or untracked file to `.crash-kit/baseline/`. It does not stash or touch the working tree.
+- Run it once per fix session, also in batch mode. A rerun at the same HEAD keeps the first baseline. Never pass `--force` after you have edited files.
+- If it lists dirty files, tell the user in one line that these changes are kept out of the fix.
 
 ## 1. Fetch
 

@@ -220,7 +220,7 @@ Bạn cũng có thể dán danh sách hoặc ảnh chụp trực tiếp vào cha
 1. Chuẩn hóa danh sách, khớp cluster Play Console với issue Crashlytics.
 2. Phân tích song song top 10 issue (đổi bằng `--top N`) bằng agent `crash-analyst`.
 3. Gom thành **nhóm theo nguyên nhân gốc**. Ví dụ 3 issue `MyApp.initIap` là cùng một nhóm: SDK billing khởi tạo trên main thread.
-4. Xếp hạng theo số user, có nằm trong version mới nhất không, xu hướng, chi phí sửa.
+4. Xếp hạng theo số user trên **bản đang có traffic** (bản cao nhất có ít nhất 5% user crash, không nhất thiết là bản mới nhất), xu hướng, chi phí sửa. Issue chỉ còn ở bản cũ được tách thành mục "đã fix trong code / chỉ ở bản cũ", kèm commit làm bằng chứng.
 5. Ghi `.crash-kit/triage/<ngày>.md` và hỏi bạn chọn nhóm nào để sửa.
 6. Sửa từng nhóm theo flow 4.1, lần lượt từng nhóm.
 
@@ -280,16 +280,20 @@ Các skill `fix`, `triage`, `repro`, `verify`, `ship` tự được gọi khi b�
 
 Viết commit message và nội dung PR từ báo cáo của kit (root cause, bảng kiểm chứng, mục chưa kiểm chứng, thay đổi hành vi, id issue). Chỉ commit hoặc tạo PR khi bạn yêu cầu.
 
+Thay đổi chưa commit có từ trước khi fix không bị đưa vào commit. `fix` ghi lại working tree trước lần sửa đầu tiên (`.crash-kit/baseline/`). `ship` dùng `kit.cjs ship-plan` để chỉ stage phần của fix, kể cả khi một file có cả hai loại thay đổi.
+
 ### 4.6 Dùng script trực tiếp (không cần Claude)
 
 ```bash
 K=$(ls -d ~/.claude/plugins/cache/tevo-crash-kit/crash-kit/* | tail -1)
 
 node "$K/scripts/crashlytics.cjs" top --type ANR --days 30 --n 20            # top issue
+node "$K/scripts/crashlytics.cjs" top --type FATAL --days 89 --by-version    # xếp theo bản đang có traffic
 node "$K/scripts/crashlytics.cjs" fetch "<link hoặc issueId>"                # tạo dossier
 node "$K/scripts/crashlytics.cjs" parse "<link>"                             # xem link trỏ tới app/issue/event nào
 node "$K/scripts/kit.cjs" check                                              # trạng thái công cụ
 node "$K/scripts/kit.cjs" ledger                                             # những gì kit đã cài
+node "$K/scripts/kit.cjs" ship-plan                                          # tách thay đổi của fix khỏi thay đổi có từ trước
 ```
 
 ---

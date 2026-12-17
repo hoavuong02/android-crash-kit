@@ -13,7 +13,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/references/repro-playbook.md`. It has the safety r
 ## Steps
 
 1. Preflight:
-   - Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline --json`.
+   - Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline`.
    - Repro needs `adb` with a device, and the android-dev MCP. Maestro is optional.
    - If a tool is missing, invoke `crash-kit:setup`. With no device, stop and report `SKIPPED (no device)`.
 2. Context:

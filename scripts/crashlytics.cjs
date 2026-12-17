@@ -9,6 +9,7 @@
 //   node crashlytics.cjs fetch <link|issueId> [--app APP_ID] [--events 5] [--days 30] [--project DIR]
 //   node crashlytics.cjs top [--app APP_ID] [--type ANR|FATAL|NON_FATAL|crash] [--days 7 | --time <link time=>]
 //                            [--n 20] [--version "1.0.7 (35)"] [--signal SIGNAL_REGRESSED] [--project DIR] [--json] [--out FILE]
+//                            [--by-version [--rank active|all]]
 //   node crashlytics.cjs note <issueId> --app APP_ID --text "..."
 'use strict';
 
@@ -29,8 +30,8 @@ const TYPE_WORDS = { crash: 'FATAL', crashes: 'FATAL', fatal: 'FATAL', 'non-fata
 
 // ---------- args / fs helpers ----------
 
-const VALUED = new Set(['project', 'app', 'events', 'days', 'time', 'n', 'type', 'version', 'signal', 'text', 'out']);
-const BOOLEAN = new Set(['json']);
+const VALUED = new Set(['project', 'app', 'events', 'days', 'time', 'n', 'type', 'version', 'signal', 'text', 'out', 'rank']);
+const BOOLEAN = new Set(['json', 'by-version']);
 
 function parseArgs(argv) {
   const out = { _: [], flags: {} };
@@ -84,9 +85,10 @@ function projectRoot(dir) {
   return r.status === 0 ? r.stdout.trim() : path.resolve(dir);
 }
 
+// Compares "15.39.0" or display names such as "1.1.0 (35)" by their numbers.
 function cmpVersion(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
+  const pa = (String(a).match(/\d+/g) || []).map(Number);
+  const pb = (String(b).match(/\d+/g) || []).map(Number);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] || 0) - (pb[i] || 0);
     if (d) return d;
@@ -100,27 +102,71 @@ function isoDaysAgo(days) {
 
 // ---------- firebase-tools library ----------
 
+// Every usable firebase-tools copy, newest first. CRASH_KIT_FIREBASE_TOOLS (one dir, or a
+// path-delimiter-separated list) pins the candidates to exactly those dirs, in that order.
 function findFirebaseTools() {
-  const dirs = [];
-  if (process.env.CRASH_KIT_FIREBASE_TOOLS) dirs.push(process.env.CRASH_KIT_FIREBASE_TOOLS);
-  const npx = path.join(os.homedir(), '.npm', '_npx');
-  for (const d of fs.existsSync(npx) ? fs.readdirSync(npx) : []) dirs.push(path.join(npx, d, 'node_modules', 'firebase-tools'));
-  const g = cp.spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
-  if (g.status === 0) dirs.push(path.join(g.stdout.trim(), 'firebase-tools'));
+  const pinned = process.env.CRASH_KIT_FIREBASE_TOOLS;
+  const dirs = pinned ? pinned.split(path.delimiter).filter(Boolean) : [];
+  if (!pinned) {
+    const npx = path.join(os.homedir(), '.npm', '_npx');
+    for (const d of fs.existsSync(npx) ? fs.readdirSync(npx) : []) dirs.push(path.join(npx, d, 'node_modules', 'firebase-tools'));
+    const g = cp.spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
+    if (g.status === 0) dirs.push(path.join(g.stdout.trim(), 'firebase-tools'));
+  }
   const found = dirs
     .map((dir) => ({ dir, version: readJson(path.join(dir, 'package.json'), {}).version }))
     .filter((c) => c.version && fs.existsSync(path.join(c.dir, 'lib', 'crashlytics', 'events.js')));
-  found.sort((a, b) => cmpVersion(b.version, a.version));
-  return found[0] || null;
+  if (!pinned) found.sort((a, b) => cmpVersion(b.version, a.version));
+  return found;
 }
 
-async function loadLib() {
-  let ft = findFirebaseTools();
-  if (!ft) {
+// firebase-tools 15.39+ bills Crashlytics calls to the app's own project (x-goog-user-project),
+// so a project without the Crashlytics API enabled gets 403 there while older copies still work.
+const API_DISABLED = /has not been used in project|is disabled/i;
+
+function apiDisabledError(e, tried) {
+  const num = (String(e.message).match(/project (\d+)/) || [])[1];
+  const link = `https://console.developers.google.com/apis/api/firebasecrashlytics.googleapis.com/overview${num ? '?project=' + num : ''}`;
+  return new Error(
+    `Crashlytics API is disabled for project ${num || '?'} with every firebase-tools copy tried (${tried.join(', ')}).\n` +
+      `Enable it: ${link}\n` +
+      'Or fall back to the Firebase MCP tools: crashlytics_get_report, crashlytics_list_events, crashlytics_batch_get_events, crashlytics_get_issue.',
+  );
+}
+
+// Runs fn(lib) with the newest firebase-tools copy; on an "API disabled" 403 it retries with the next copy.
+async function withLib(fn) {
+  let found = findFirebaseTools();
+  if (!found.length && !process.env.CRASH_KIT_FIREBASE_TOOLS) {
     cp.spawnSync('npx', ['-y', 'firebase-tools@latest', '--version'], { stdio: 'ignore', timeout: 300000 });
-    ft = findFirebaseTools();
+    found = findFirebaseTools();
   }
-  if (!ft) throw new Error('firebase-tools not found. Run: npx -y firebase-tools@latest --version');
+  if (!found.length) throw new Error('firebase-tools not found. Run: npx -y firebase-tools@latest --version');
+  const tried = [];
+  let loadError = null;
+  let apiError = null;
+  for (const ft of found) {
+    let lib;
+    try {
+      lib = await loadLib(ft);
+    } catch (e) {
+      if (/Not logged in/.test(e.message)) throw e;
+      loadError = e;
+      continue;
+    }
+    tried.push(ft.version);
+    try {
+      return await fn(lib);
+    } catch (e) {
+      if (!API_DISABLED.test(e.message || '')) throw e;
+      apiError = e;
+      console.error(`firebase-tools ${ft.version}: Crashlytics API disabled for this project; trying the next copy if any.`);
+    }
+  }
+  throw apiError ? apiDisabledError(apiError, tried) : loadError;
+}
+
+async function loadLib(ft) {
   const lib = path.join(ft.dir, 'lib');
   const need = (m) => {
     try {
@@ -390,6 +436,20 @@ function eventDetail(e) {
   return out.join('\n');
 }
 
+// Every exception, thread and frame of one event, for firebase-tools copies without events.toText.
+function fullText(e) {
+  const out = [metaLine(e)];
+  for (const x of e.exceptions || []) {
+    out.push(`${x.nested ? 'Caused by: ' : 'Exception: '}${x.type || x.title || '?'}: ${x.exceptionMessage || x.subtitle || ''}`.trimEnd());
+    out.push(framesBlock(x.frames, Infinity));
+  }
+  for (const t of e.threads || []) out.push(threadBlock(t, Infinity));
+  for (const b of e.breadcrumbs || []) out.push(`breadcrumb [${b.eventTime}] ${b.title} ${JSON.stringify(b.params || {})}`);
+  for (const l of e.logs || []) out.push(`log [${l.logTime}] ${l.message}`);
+  for (const [k, v] of Object.entries(e.customKeys || {})) out.push(`key ${k} = ${v}`);
+  return out.join('\n') + '\n';
+}
+
 function eventBrief(e, firstSig) {
   if (!signature(e)) {
     const bc = (e.breadcrumbs || []).slice(-3);
@@ -491,9 +551,12 @@ async function cmdParse(input, flags, root) {
 }
 
 async function cmdFetch(input, flags, root) {
+  if (!parseLink(input).issueId) throw new Error('This link has no issue id. Use `top` for issue lists.');
+  return withLib((lib) => fetchIssue(lib, input, flags, root));
+}
+
+async function fetchIssue(lib, input, flags, root) {
   const link = parseLink(input);
-  if (!link.issueId) throw new Error('This link has no issue id. Use `top` for issue lists.');
-  const lib = await loadLib();
   const app = await resolveApp(link, flags, root, lib);
   const n = Math.min(Math.round(numberFlag(flags, 'events', 5)), 20);
   const window = timeWindow(link.time, numberFlag(flags, 'days', 30));
@@ -506,7 +569,10 @@ async function cmdFetch(input, flags, root) {
   const events = [];
   if (link.eventId) {
     try {
-      const name = lib.events.normalizeEventResourceName(app.appId, link.eventId);
+      // Older firebase-tools (before 15.39) has no normalizeEventResourceName.
+      const name = lib.events.normalizeEventResourceName
+        ? lib.events.normalizeEventResourceName(app.appId, link.eventId)
+        : `projects/${app.appId.split(':')[1]}/apps/${app.appId}/events/${link.eventId}`;
       const got = (await withRetry(() => lib.events.batchGetEvents(app.appId, [name]))).events || [];
       if (!got.length) link.eventError = 'not found';
       events.push(...got);
@@ -571,7 +637,14 @@ async function cmdFetch(input, flags, root) {
   for (const e of events) {
     const id = e.eventId || String(e.name).split('/').pop();
     fs.writeFileSync(path.join(dir, 'events', `${id}.json`), JSON.stringify(e, null, 2));
-    fs.writeFileSync(path.join(dir, 'events', `${id}.txt`), lib.events.toText([e], { full: true }));
+    // The .txt dump is only for grep; a formatter failure must not block meta.json and dossier.md.
+    let text;
+    try {
+      text = typeof lib.events.toText === 'function' ? lib.events.toText([e], { full: true }) : fullText(e);
+    } catch {
+      text = fullText(e);
+    }
+    fs.writeFileSync(path.join(dir, 'events', `${id}.txt`), text);
   }
   const meta = {
     issueId: link.issueId,
@@ -594,8 +667,35 @@ async function cmdFetch(input, flags, root) {
   console.log(`events saved: ${events.length}; threads per event: ${events.map((e) => (e.threads || []).length).join(',')}; dossier chars: ${dossier.length}`);
 }
 
+// The highest version that carries at least `share` of the crash users in the window. The newest
+// build often has almost no users yet, so it is a poor stand-in for "the release users run".
+function pickActiveVersion(versions, share = 0.05) {
+  const highest = (list) => list.reduce((best, v) => (!best || cmpVersion(v.name, best.name) > 0 ? v : best), null);
+  const total = versions.reduce((s, v) => s + v.users, 0);
+  const big = versions.filter((v) => v.users > 0 && v.users >= total * share);
+  return highest(big.length ? big : versions);
+}
+
+async function mapLimit(items, limit, fn) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
 async function cmdTop(flags, root) {
-  const lib = await loadLib();
+  return withLib((lib) => listTop(lib, flags, root));
+}
+
+async function listTop(lib, flags, root) {
+  const rank = flags.rank || 'active';
+  if (!['active', 'all'].includes(rank)) throw new Error('--rank must be active or all');
+  const byVersion = !!(flags['by-version'] || flags.rank);
+  if (byVersion && flags.version) throw new Error('--by-version picks the active version itself; drop --version');
   const app = await resolveApp({}, flags, root, lib);
   const window = timeWindow(flags.time || null, numberFlag(flags, 'days', 7));
   const days = Math.round((Date.parse(window.end) - Date.parse(window.start)) / DAY);
@@ -604,8 +704,8 @@ async function cmdTop(flags, root) {
   if (flags.version) filter.versionDisplayNames = String(flags.version).split(',').map((v) => v.trim());
   if (flags.signal) filter.issueSignals = String(flags.signal).toUpperCase().split(',');
   const pageSize = Math.min(Math.round(numberFlag(flags, 'n', 20)), 100);
-  const rep = lib.reports.simplifyReport(await withRetry(() => lib.reports.getReport('topIssues', app.appId, filter, pageSize)));
-  const rows = (rep.groups || []).map((g) => {
+  const report = async (name, f, n) => lib.reports.simplifyReport(await withRetry(() => lib.reports.getReport(name, app.appId, f, n)));
+  const toRow = (g) => {
     const m = g.metrics?.[0] || {};
     return {
       issueId: g.issue?.id,
@@ -616,24 +716,87 @@ async function cmdTop(flags, root) {
       subtitle: g.issue?.subtitle,
       totalUsers: +m.totalUsersCount || 0,
     };
-  });
+  };
+  // With --by-version the wider all-versions page is only a lookup for issues found on the active version.
+  const all = ((await report('topIssues', filter, byVersion ? 100 : pageSize)).groups || []).map(toRow);
+  const rows = all.slice(0, pageSize);
   const out = { appId: app.appId, days, filter, rows };
-  if (flags.out) {
-    const file = path.resolve(root, flags.out);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(out, null, 2));
+
+  if (byVersion) {
+    const versions = reportRows(await report('topVersions', filter, 50))
+      .filter((v) => v.users || v.events)
+      .sort((a, b) => b.users - a.users);
+    const active = pickActiveVersion(versions);
+    const latest = versions.reduce((best, v) => (!best || cmpVersion(v.name, best.name) > 0 ? v : best), null);
+    Object.assign(out, { activeVersion: active?.name || null, latestVersion: latest?.name || null, versions });
+    const activeRows = active ? ((await report('topIssues', { ...filter, versionDisplayNames: [active.name] }, pageSize)).groups || []).map(toRow) : [];
+    for (const r of activeRows) if (!rows.some((x) => x.issueId === r.issueId)) rows.push(all.find((x) => x.issueId === r.issueId) || { ...r, users: null, events: null });
+    await mapLimit(rows, 5, async (r) => {
+      try {
+        // The report also lists versions with zero events for the issue; drop them.
+        const v = reportRows(await report('topVersions', { ...filter, issueId: r.issueId }, 20)).filter((x) => x.users || x.events);
+        r.versions = v.map((x) => ({ version: x.name, users: x.users, events: x.events }));
+      } catch (e) {
+        r.versions = null;
+        r.versionsError = e.message;
+      }
+      if (r.users == null) {
+        // Outside the all-versions page: estimate from the per-version rows.
+        r.users = (r.versions || []).reduce((s, x) => s + x.users, 0);
+        r.events = (r.versions || []).reduce((s, x) => s + x.events, 0);
+      }
+      const onActive = activeRows.find((x) => x.issueId === r.issueId);
+      r.activeUsers = onActive ? onActive.users : r.versions?.find((x) => x.version === active?.name)?.users || 0;
+      r.inActiveVersion = r.activeUsers > 0;
+      r.onlyOlderVersions = !!(active && r.versions?.length && r.versions.every((x) => cmpVersion(x.version, active.name) < 0));
+    });
+    if (rank === 'active') rows.sort((a, b) => b.activeUsers - a.activeUsers || b.users - a.users);
   }
-  if (flags.json) return console.log(JSON.stringify(out, null, 2));
+
+  let saved = null;
+  if (flags.out) {
+    saved = path.resolve(root, flags.out);
+    fs.mkdirSync(path.dirname(saved), { recursive: true });
+    fs.writeFileSync(saved, JSON.stringify(out, null, 2));
+  }
+  if (flags.json && !saved) return console.log(JSON.stringify(out, null, 2));
+  const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '~' : s);
   console.log(`app ${app.appId}; last ${days} days; ${rows.length} issues${filter.issueErrorTypes ? ' type ' + filter.issueErrorTypes : ''}`);
-  rows.forEach((r, i) => console.log(`${String(i + 1).padStart(2)}. ${String(r.users).padStart(4)}u ${String(r.events).padStart(5)}e ${(r.type || '').padEnd(9)} ${r.issueId}  ${r.title} | ${r.subtitle || ''}`));
+  if (byVersion) {
+    const total = out.versions.reduce((s, v) => s + v.users, 0);
+    const act = out.versions.find((v) => v.name === out.activeVersion);
+    const lat = out.versions.find((v) => v.name === out.latestVersion);
+    console.log(`active version ${out.activeVersion || '?'}: ${act?.users || 0}u of ${total}u crash users${lat && lat !== act ? `; latest ${lat.name} has ${lat.users}u` : ''}`);
+    console.log(`versions: ${out.versions.slice(0, 6).map((v) => `${v.name} ${v.users}u`).join(', ')}`);
+    console.log('users column: on active version / all versions');
+  }
+  const oneType = filter.issueErrorTypes?.length === 1;
+  const line = (r, i) => {
+    const users = byVersion ? `${String(r.activeUsers).padStart(4)}/${String(r.users).padStart(4)}u` : `${String(r.users).padStart(4)}u`;
+    const type = oneType ? '' : ` ${(r.type || '').padEnd(9)}`;
+    console.log(`${String(i + 1).padStart(2)}. ${users} ${String(r.events).padStart(6)}e${type} ${r.issueId}  ${clip(`${r.title} | ${r.subtitle || ''}`, 60)}`);
+  };
+  // With --out the full list is on disk, so stdout stays short enough to be read in one go.
+  const [mainMax, oldMax] = saved ? [Math.min(pageSize, 15), 5] : [pageSize, 10];
+  const main = rows.filter((r) => !r.onlyOlderVersions);
+  const old = rows.filter((r) => r.onlyOlderVersions);
+  main.slice(0, mainMax).forEach(line);
+  const more = Math.max(main.length - mainMax, 0) + Math.max(old.length - oldMax, 0);
+  if (old.length) {
+    console.log(`only on versions older than ${out.activeVersion} (${old.length}; check whether the code already fixed them):`);
+    old.slice(0, oldMax).forEach(line);
+  }
+  if (more > 0) console.log(`${more} more rows in ${saved ? 'the saved JSON' : '--json'}`);
+  if (saved) console.log(`saved: ${path.relative(root, saved) || saved}`);
 }
 
 async function cmdNote(issueId, flags, root) {
   if (!flags.text) throw new Error('--text is required');
-  const lib = await loadLib();
-  const app = await resolveApp({}, flags, root, lib);
-  const note = await lib.notes.createNote(app.appId, issueId, String(flags.text));
-  console.log(`note created: ${note.name || JSON.stringify(note)}`);
+  return withLib(async (lib) => {
+    const app = await resolveApp({}, flags, root, lib);
+    const note = await lib.notes.createNote(app.appId, issueId, String(flags.text));
+    console.log(`note created: ${note.name || JSON.stringify(note)}`);
+  });
 }
 
 async function main() {
@@ -663,4 +826,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseLink, timeWindow, buildDossier, eventDetail, signature, errorTypes, parseArgs };
+module.exports = { parseLink, timeWindow, buildDossier, eventDetail, fullText, signature, errorTypes, parseArgs, pickActiveVersion, cmpVersion };

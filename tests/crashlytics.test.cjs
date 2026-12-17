@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 const fs = require('fs');
-const { parseLink, timeWindow, eventDetail, buildDossier, signature, errorTypes, parseArgs } = require('../scripts/crashlytics.cjs');
+const { parseLink, timeWindow, eventDetail, buildDossier, signature, errorTypes, parseArgs, pickActiveVersion, cmpVersion } = require('../scripts/crashlytics.cjs');
 
 const fixture = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8'));
 
@@ -102,4 +102,92 @@ test('crash dossier shows the exception chain and distribution', () => {
   assert.match(md, /Process state \(sampled 2\): FOREGROUND x2/);
   assert.match(md, /Same top frames as event 1: yes/);
   assert.match(md, /Impact .*: 4 events, 3 users/);
+});
+
+test('active version: highest version with a real share of crash users, not the newest build', () => {
+  assert.ok(cmpVersion('1.1.0 (792)', '1.0.25 (243)') > 0);
+  assert.ok(cmpVersion('15.39.0', '15.32.1') > 0);
+  const v = (name, users) => ({ name, users, events: users });
+  assert.strictEqual(pickActiveVersion([v('1.0.4 (57)', 300), v('1.1.0 (792)', 100), v('1.1.2 (800)', 2)]).name, '1.1.0 (792)');
+  assert.strictEqual(pickActiveVersion([v('1.0.4 (57)', 0)]).name, '1.0.4 (57)');
+  assert.strictEqual(pickActiveVersion([]), null);
+});
+
+// A fake firebase-tools install. `denied` copies answer every Crashlytics call with the 403 that
+// firebase-tools 15.39+ gets for projects without the Crashlytics API; the other copy is like 15.32.1
+// (no events.toText, no events.normalizeEventResourceName).
+function fakeFirebaseTools(version, denied) {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), `fake-ft-${version}-`));
+  const w = (f, s) => {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), s);
+  };
+  const deny = denied ? `throw new Error('HTTP Error: 403, Firebase Crashlytics API has not been used in project 123 before or it is disabled.');` : '';
+  const event = JSON.stringify(fixture('crash_event.json'));
+  w('package.json', JSON.stringify({ version }));
+  w('lib/auth.js', `exports.getGlobalDefaultAccount = () => ({ user: { email: 't@t' }, tokens: {} });`);
+  w('lib/requireAuth.js', `exports.requireAuth = async () => {};`);
+  w('lib/crashlytics/events.js', `exports.listEvents = async () => { ${deny} return { events: [${event}] }; };
+exports.batchGetEvents = async (app, names) => { ${deny} return { events: [] }; };`);
+  w('lib/crashlytics/issues.js', `exports.getIssue = async (app, id) => { ${deny} return { id, title: 'T', subtitle: 'S', errorType: 'FATAL', variants: [] }; };`);
+  w('lib/crashlytics/notes.js', `exports.listNotes = async () => []; exports.createNote = async () => ({ name: 'n' });`);
+  w('lib/crashlytics/reports.js', `
+const g = (dim, name, users) => ({ [dim]: dim === 'issue' ? { id: name, title: name, errorType: 'FATAL' } : { displayName: name }, metrics: [{ impactedUsersCount: String(users), eventsCount: String(users) }] });
+const perIssue = { old: [['1.0.4 (5)', 300], ['1.1.2 (12)', 0]], a: [['1.1.0 (10)', 30], ['1.0.4 (5)', 20]], b: [['1.1.0 (10)', 40]] };
+exports.simplifyReport = (r) => r;
+exports.getReport = async (name, app, f) => {
+  ${deny}
+  if (name === 'topVersions' && f.issueId) return { groups: (perIssue[f.issueId] || []).map(([v, u]) => g('version', v, u)) };
+  if (name === 'topVersions') return { groups: [g('version', '1.0.4 (5)', 300), g('version', '1.1.0 (10)', 100), g('version', '1.1.2 (12)', 2)] };
+  if (f.versionDisplayNames) return { groups: [g('issue', 'b', 40), g('issue', 'a', 30)] };
+  return { groups: [g('issue', 'old', 300), g('issue', 'a', 50)] };
+};`);
+  return dir;
+}
+
+function runKit(args, ftDirs) {
+  const proj = fs.mkdtempSync(path.join(require('os').tmpdir(), 'crash-kit-proj-'));
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'crashlytics.cjs'), ...args, '--app', '1:123:android:abc', '--project', proj], {
+    encoding: 'utf8',
+    env: { ...process.env, CRASH_KIT_FIREBASE_TOOLS: ftDirs.join(path.delimiter) },
+  });
+  return { proj, out: r.stdout, err: r.stderr, status: r.status };
+}
+
+test('fetch skips a firebase-tools copy that gets 403 and still writes the dossier without events.toText', () => {
+  const r = runKit(['fetch', '4d05f9e74e77520b418eac3a355108f1', '--events', '3'], [fakeFirebaseTools('15.39.0', true), fakeFirebaseTools('15.32.1', false)]);
+  assert.strictEqual(r.status, 0, r.err);
+  assert.match(r.err, /15\.39\.0: Crashlytics API disabled/);
+  const dir = path.join(r.proj, '.crash-kit', 'issues', '4d05f9e74e77520b418eac3a355108f1');
+  for (const f of ['dossier.md', 'meta.json', 'issue.json', 'stats.json', 'events/BBB_1.txt']) assert.ok(fs.existsSync(path.join(dir, f)), f);
+  assert.match(fs.readFileSync(path.join(dir, 'events', 'BBB_1.txt'), 'utf8'), /Caused by: android\.content\.res\.Resources\$NotFoundException/);
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')).firebaseTools, '15.32.1');
+});
+
+test('every copy denied: the error names the enable-API link and the MCP fallback', () => {
+  const r = runKit(['top'], [fakeFirebaseTools('15.39.0', true)]);
+  assert.strictEqual(r.status, 1);
+  assert.match(r.err, /apis\/api\/firebasecrashlytics\.googleapis\.com\/overview\?project=123/);
+  assert.match(r.err, /crashlytics_get_report/);
+});
+
+test('top --by-version ranks by the active version and separates issues only on older versions', () => {
+  const r = runKit(['top', '--by-version', '--json'], [fakeFirebaseTools('15.32.1', false)]);
+  assert.strictEqual(r.status, 0, r.err);
+  const out = JSON.parse(r.out);
+  assert.strictEqual(out.activeVersion, '1.1.0 (10)');
+  assert.strictEqual(out.latestVersion, '1.1.2 (12)');
+  assert.deepStrictEqual(out.rows.map((x) => [x.issueId, x.activeUsers, x.onlyOlderVersions]), [['b', 40, false], ['a', 30, false], ['old', 0, true]]);
+  assert.strictEqual(out.rows[0].users, 40, 'an issue outside the all-versions page gets its users from the per-version rows');
+  assert.deepStrictEqual(out.rows[2].versions, [{ version: '1.0.4 (5)', users: 300, events: 300 }], 'zero rows are dropped');
+});
+
+test('top --out prints the short table, not the JSON', () => {
+  const r = runKit(['top', '--by-version', '--json', '--out', '.crash-kit/triage/top.json'], [fakeFirebaseTools('15.32.1', false)]);
+  assert.strictEqual(r.status, 0, r.err);
+  assert.match(r.out, /^active version 1\.1\.0 \(10\): 100u of 402u crash users; latest 1\.1\.2 \(12\) has 2u$/m);
+  assert.match(r.out, /only on versions older than 1\.1\.0 \(10\) \(1;/);
+  assert.match(r.out, /saved: \.crash-kit\/triage\/top\.json/);
+  assert.doesNotMatch(r.out, /"rows"/);
+  assert.ok(fs.existsSync(path.join(r.proj, '.crash-kit', 'triage', 'top.json')));
 });

@@ -10,7 +10,7 @@ Input: `$ARGUMENTS`
 
 ## Method
 
-1. Preflight: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline --json`. If it is not ready, invoke `crash-kit:setup`.
+1. Preflight: run `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline`. If it is not ready, invoke `crash-kit:setup`.
 2. If the `anr-audit-and-fix` skill (android-skills) is available, invoke it and follow its **Path A** (static risk audit). Its rule: a risk counts only when you prove both:
    - The executing thread is the main thread. Trace the callers when the thread depends on them.
    - The call blocks.

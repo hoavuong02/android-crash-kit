@@ -81,8 +81,10 @@ Without the plugin, use this compact equivalent:
 ```markdown
 # Crash/ANR triage - <app> - <date> (<window>, <filters>)
 
-| # | Cluster (root cause) | Issues | Users | Latest version? | Verdict | Fix | Effort | Confidence |
-|---|---|---|---|---|---|---|---|---|
+Active version: <version> (<crash users>u of <total>u); latest: <version> (<users>u)
+
+| # | Cluster (root cause) | Issues | Users active/all | Verdict | Fix | Effort | Confidence |
+|---|---|---|---|---|---|---|---|
 
 ## Clusters
 ### 1. <cluster name>
@@ -92,4 +94,8 @@ Without the plugin, use this compact equivalent:
 
 ## Needs more data
 - `<id>`: <why>; instrumentation proposal: <...>
+
+## Fixed in code / only on older versions
+| Issue | Users (all) | Last version seen | Evidence (commit or "unknown, watch") |
+|---|---|---|---|
 ```

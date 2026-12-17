@@ -13,7 +13,7 @@ Talk to the user in their language.
 
 ## 1. Inputs
 - Read `.crash-kit/watch.md` (written by `crash-kit:fix`). It lists issue ids per fixed cluster, the version to watch, and the not-verified items. If it is missing, read the newest `.crash-kit/triage/*.md` and the `report.md` files under `.crash-kit/issues/`.
-- Preflight: `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline --json`.
+- Preflight: `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline`.
 - Fixed version: from `--version`, else from `watch.md`. Ask the user once if neither exists. A version that has not shipped has no data: say so and stop.
 
 ## 2. Collect
@@ -22,7 +22,7 @@ For each watched issue id:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/crashlytics.cjs" fetch <id> --app <APP_ID> --days 14 --events 3
 ```
 `stats.json` has events and users per version. Compare the fixed version with the previous two.
-Also run `top --version "<fixed version>" --type <ANR|FATAL> --n 50 --json` to find **new or regressed** issues on the fixed version, including issues that did not exist before.
+Also run `top --version "<fixed version>" --type <ANR|FATAL> --n 50 --out .crash-kit/verify/top.json` to find **new or regressed** issues on the fixed version, including issues that did not exist before.
 For each event on the fixed version, check the `buildStamp` revision: it must contain the fix commit (`git merge-base --is-ancestor <fix> <rev>`). An event from an older build does not count against the fix.
 
 ## 3. Judge

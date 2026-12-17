@@ -48,7 +48,7 @@ Kit không commit, không push và không đóng issue. Issue chỉ nên đóng 
    - File hoặc ảnh danh sách ANR do user gửi. Với cluster từ Play Console, kit khớp sang issue Crashlytics.
 2. Phân tích top K issue song song bằng agent `crash-analyst`. Dossier nằm trên đĩa nên context chính vẫn gọn.
 3. Gom nhóm theo nguyên nhân gốc. Một lỗi thường xuất hiện dưới nhiều issue id.
-4. Xếp hạng theo số user, có nằm trong version mới nhất hay không, xu hướng, chi phí sửa.
+4. Xếp hạng theo số user trên bản đang có traffic (`top --by-version`), xu hướng, chi phí sửa. Issue chỉ còn ở bản cũ vào mục "đã fix trong code / chỉ ở bản cũ".
 5. User chọn nhóm cần sửa. Mỗi nhóm được xử lý theo W1, lần lượt từng nhóm.
 
 ## W3. Audit ANR tĩnh: `/crash-kit:anr-audit [focus] [--issue <id>]`
@@ -80,7 +80,7 @@ Không cần lệnh. Kit chạy `fix --from-triage`: một plan cho cả batch (
 
 ## W7. Commit và PR: `/crash-kit:ship`
 
-Soạn commit message và PR body từ báo cáo của kit. Chỉ commit/push/PR khi bạn yêu cầu.
+Soạn commit message và PR body từ báo cáo của kit. Chỉ commit/push/PR khi bạn yêu cầu. `kit.cjs ship-plan` so working tree với baseline mà `fix` đã ghi, để chỉ stage phần thay đổi của fix.
 
 ## W8. Sau release: `/crash-kit:verify`
 

@@ -13,7 +13,7 @@ Crashlytics splits one cause into many issues: for example, the same SDK init on
 
 ## 0. Preflight
 
-Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline --json`. If it is not ready, invoke `crash-kit:setup`.
+Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/kit.cjs" check --offline`. If it prints `Ready:   NO`, invoke `crash-kit:setup`.
 Read `.crash-kit/project-notes.md` if it exists.
 
 ## 1. Build the issue list
@@ -21,10 +21,14 @@ Read `.crash-kit/project-notes.md` if it exists.
 Pick the source:
 - **Type, period or nothing given**:
   ```bash
-  node "${CLAUDE_PLUGIN_ROOT}/scripts/crashlytics.cjs" top --type ANR --days 30 --n 30 --json --out .crash-kit/triage/top.json
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/crashlytics.cjs" top --type ANR --days 30 --n 30 --by-version --out .crash-kit/triage/top.json
   ```
-  Use `--type FATAL` for crashes.
-- **`regressed`** (release regression check): add `--signal SIGNAL_REGRESSED,SIGNAL_FRESH --version "<version from the arguments, or the latest>"` and no `--type` filter. Get the latest version name from `stats.json` of any fetched issue, or from a `top` run without a version filter.
+  - Use `--type FATAL` for crashes.
+  - `--by-version` picks the **active version**: the highest version with at least 5% of the crash users in the window. The newest build often has almost no users yet, so it is not the measure.
+  - The printed table ranks issues by users on the active version (`active/all` users). Issues seen only on older versions are listed apart.
+  - stdout shows the top 15 rows and 5 old-only rows. The full list is in the JSON file. Read it with grep or `node -e`, not whole.
+  - If the latest version has few users, say so to the user, name the active version, and offer a wider window.
+- **`regressed`** (release regression check): drop `--by-version`, add `--signal SIGNAL_REGRESSED,SIGNAL_FRESH --version "<version from the arguments, or the latest>"` and no `--type` filter. Get the latest version name from `stats.json` of any fetched issue, or from a `top` run without a version filter.
 - **Crashlytics list link** (no `/issues/<id>` in it): run `parse`, then `top` with the link's filters: `--type <types>`, `--time <time value from the link>`, `--version "<version>"`.
 - **Pasted or exported list (CSV, text, screenshot)**:
   - Extract the rows: title or cluster name, type, users or events, ANR subject when present.
@@ -34,9 +38,11 @@ Pick the source:
 
 Save the normalized list to `.crash-kit/triage/<date>-input.md`.
 
+If `top` or `fetch` fails with "Crashlytics API is disabled", show the user the printed enable link. Until the API is on, use the Firebase MCP tools (`crashlytics_get_report` with `topIssues` / `topVersions`, `crashlytics_list_events`) for the list and tell each analyst to do the same.
+
 ## 2. Analyze the top issues
 
-Take the top K issues by users (default 10, or `--top`). For each one, spawn the kit's `crash-analyst` agent (listed as `crash-kit:crash-analyst`), at most 5 in parallel. Give each agent:
+Take the top K issues by users on the active version (default 10, or `--top`). Old-only issues are not analyzed here; they go to section 4. For each one, spawn the kit's `crash-analyst` agent (listed as `crash-kit:crash-analyst`), at most 5 in parallel. Give each agent:
 - The issue id.
 - The app id.
 - The project root.
@@ -57,10 +63,11 @@ When unsure, keep issues apart and note the possible link.
 ## 4. Rank
 
 Score each cluster on:
-- Users in the window.
-- Presence in the latest version.
+- Users on the active version, then users in the whole window.
 - Trend (regressed or fresh).
 - Fix cost and confidence.
+
+Issues seen only on versions older than the active one go to "Fixed in code / only on older versions", not to the ranked table. For each, check whether the code already changed: `git log --oneline <last tag that has the issue>..HEAD -- <file of the first [APP] frame>` (find tags with `git tag --sort=-creatordate`). Name the commit as evidence, or mark it "unknown, watch".
 
 Verdict `EXTERNAL_BOTTLENECK` or `PLATFORM_OEM` clusters go to a "monitor" list.
 `INSUFFICIENT_DATA` clusters go to "needs more data", each with an instrumentation proposal.

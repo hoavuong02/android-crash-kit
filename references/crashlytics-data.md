@@ -24,6 +24,7 @@ K="${CLAUDE_PLUGIN_ROOT}"
 node "$K/scripts/crashlytics.cjs" parse "<link>"                  # what the link points to + resolved app id
 node "$K/scripts/crashlytics.cjs" fetch "<link|issueId>" [--app <APP_ID>] [--events 5]
 node "$K/scripts/crashlytics.cjs" top [--type ANR|FATAL|NON_FATAL|crash] [--days 30 | --time <link time=>] [--n 20] [--version "1.0.7 (35)"] [--signal SIGNAL_REGRESSED,SIGNAL_FRESH] [--json] [--out FILE]
+                                         [--by-version [--rank active|all]]   # active version, users per version, old-only issues
 node "$K/scripts/crashlytics.cjs" note <issueId> --app <APP_ID> --text "$(cat <<'EOF'
 ...
 EOF
@@ -55,5 +56,6 @@ EOF
 ## Failure handling
 
 - `Not logged in`: ask the user to run `! npx -y firebase-tools@latest login`. Then retry.
+- `Crashlytics API is disabled for project N`: firebase-tools 15.39+ bills calls to the app's own project, and that project has not enabled the Crashlytics API. The script already tried every firebase-tools copy on the machine. Show the user the printed enable link, and use the MCP tools until it is enabled. `CRASH_KIT_FIREBASE_TOOLS=<dir>[:<dir>]` pins which copies the script uses.
 - `PERMISSION_DENIED`: the logged-in account has no access to that project. Ask which account to use: `npx firebase-tools login:use <email>` or `login:add`.
 - `Internal API changed`: the firebase-tools internals moved. Fall back to the MCP tools: `crashlytics_get_issue`, then `crashlytics_list_events` with `pageSize` 3, then `crashlytics_batch_get_events`. Note that the threads are trimmed.

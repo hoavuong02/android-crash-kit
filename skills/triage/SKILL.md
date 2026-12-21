@@ -57,6 +57,7 @@ Group issues by root cause, using:
 - The same SDK call on main.
 - The same component and mechanism, for example a cold start in background.
 - The same "no stack data" profile: process state, OS, breadcrumb pattern.
+- **Prior fixes.** For each cluster, look for earlier attempts: `git log --oneline -5 -- <first app frame file>`, `.crash-kit/watch.md`, `.crash-kit/issues/*/report.md`. Add a "Prior fix" note to the cluster (commit, version, kind). A cluster whose earlier fix shipped and still crashes is `INEFFECTIVE`; rank it by users like any other and name the failed fix in the report.
 
 When unsure, keep issues apart and note the possible link.
 

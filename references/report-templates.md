@@ -28,6 +28,7 @@ identifiers verbatim. Keep each section short. Evidence lines cite `file:line`, 
 - Steps / flow: <...>  Evidence: <files>
 
 ## 5. Fix
+- Kind: <root-cause | mitigation | guess>; signal: <custom key or log proving the path ran | none>
 - <file:line> - <change and reason>
 - Risk: <behaviour change, side effects>
 
@@ -83,8 +84,8 @@ Without the plugin, use this compact equivalent:
 
 Active version: <version> (<crash users>u of <total>u); latest: <version> (<users>u)
 
-| # | Cluster (root cause) | Issues | Users active/all | Verdict | Fix | Effort | Confidence |
-|---|---|---|---|---|---|---|---|
+| # | Cluster (root cause) | Issues | Users active/all | Verdict | Prior fix | Fix | Effort | Confidence |
+|---|---|---|---|---|---|---|---|---|
 
 ## Clusters
 ### 1. <cluster name>
@@ -98,4 +99,23 @@ Active version: <version> (<crash users>u of <total>u); latest: <version> (<user
 ## Fixed in code / only on older versions
 | Issue | Users (all) | Last version seen | Evidence (commit or "unknown, watch") |
 |---|---|---|---|
+```
+
+## watch.md
+
+`crash-kit:fix` writes `.crash-kit/watch.md`; `crash-kit:verify` parses it. One block per fixed cluster:
+
+```markdown
+# crash-kit watch (<date>)
+
+## <cluster name>
+- issues: `<id>`, `<id>`
+- fix: <commit hash | working tree>
+- kind: <root-cause | mitigation | guess>
+- watch version: <x (build)>
+- signal: <custom key or log line that proves the fix path ran | none>
+- not verified: <item> -> check: <how to check it in Crashlytics>
+
+## Closed
+- <date>: `<id>` <verdict>
 ```

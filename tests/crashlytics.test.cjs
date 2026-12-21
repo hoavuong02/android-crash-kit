@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
 const fs = require('fs');
-const { parseLink, timeWindow, eventDetail, buildDossier, signature, errorTypes, parseArgs, pickActiveVersion, cmpVersion } = require('../scripts/crashlytics.cjs');
+const { parseLink, timeWindow, eventDetail, buildDossier, signature, errorTypes, parseArgs, pickActiveVersion, cmpVersion, expandIssueId } = require('../scripts/crashlytics.cjs');
 
 const fixture = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8'));
 
@@ -190,4 +190,17 @@ test('top --out prints the short table, not the JSON', () => {
   assert.match(r.out, /saved: \.crash-kit\/triage\/top\.json/);
   assert.doesNotMatch(r.out, /"rows"/);
   assert.ok(fs.existsSync(path.join(r.proj, '.crash-kit', 'triage', 'top.json')));
+});
+
+test('expands a short issue id from .crash-kit artifacts', () => {
+  const os = require('os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-'));
+  const full = '3d4a493e7685f03caf942c2214555796';
+  fs.mkdirSync(path.join(root, '.crash-kit', 'triage'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.crash-kit', 'triage', 'top.json'), JSON.stringify({ rows: [{ issueId: full }] }));
+  assert.strictEqual(expandIssueId('3d4a493e', root), full);
+  assert.strictEqual(expandIssueId(full.toUpperCase(), root), full.toUpperCase());
+  assert.throws(() => expandIssueId('deadbeef', root), /not found/);
+  fs.mkdirSync(path.join(root, '.crash-kit', 'issues', '3d4a493e00000000000000000000000f'), { recursive: true });
+  assert.throws(() => expandIssueId('3d4a493e', root), /Ambiguous/);
 });

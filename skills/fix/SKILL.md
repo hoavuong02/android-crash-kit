@@ -60,6 +60,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/crashlytics.cjs" fetch "<link or id>" [--app
 - The `rev` in the dossier is the git revision of the build. Run `git cat-file -e <rev>`. If it exists and the file changed since then (`git diff --stat <rev> HEAD -- <file>`), read the old version with `git show <rev>:<path>` for line numbers. The fix goes on the current code.
 - Open every `[APP]` frame. For library frames, find the library version in Gradle (`gradle/libs.versions.toml`, `build.gradle*`).
 - Note the component that started the work: Application, Activity, Service, Receiver, Worker.
+- **Fix history.** For every `[APP]` file, run `git log --oneline -5 -- <file>` and read `.crash-kit/watch.md` and the old `report.md` files. If an earlier commit already tried to fix this crash (same frame or same issue id) and it still occurs on a build that contains that commit, that earlier fix did not work. Say so in `analysis.md`, find out why (the guard never ran, wrong layer, wrong event), and do not stack another guess on top of it.
 
 ## 3. Diagnose
 
@@ -101,6 +102,12 @@ Reproduction is evidence, not a gate: when it is `NOT_REPRODUCED` within the tim
   - A unit test for pure logic.
   - A Maestro flow for UI paths (keep it in `.crash-kit/issues/<id>/repro/` and ask before moving it into the repo).
 - Library defect: prefer a version upgrade with a changelog reference, or a guarded workaround. Never patch vendored SDK code without asking.
+- Label every fix with a `kind`:
+  - `root-cause`: the failing frame or state is removed, and the evidence shows it (repro before and after, or a test).
+  - `mitigation`: a guard, retry or workaround around a cause you did not remove.
+  - `guess`: a change made on a hypothesis you could not confirm.
+- A `mitigation` or `guess` must carry a signal that proves the new path ran in production: a Crashlytics custom key or log line, for example `setCustomKey("guard_fired", true)`. Without a signal `crash-kit:verify` cannot tell "fix works" from "fix never ran". Ask before adding it when it touches shared code.
+- A race or OEM-only crash that you cannot repro is `unverifiable-on-device`. Do not call it verified because cold starts passed. Write a stress or unit test for the race when the code allows it, and otherwise say so in the report.
 
 ## 7. Verify
 
@@ -125,6 +132,6 @@ Reproduction is evidence, not a gate: when it is `NOT_REPRODUCED` within the tim
 
 ## 9. End of task (also after batch mode, and after any freehand crash work)
 - Append to `.crash-kit/project-notes.md`, never skip: working build and install command, exact Activity and component class names, navigation hints, device quirks and the working trigger recipes (for example the unprotected action that cold-starts a receiver), SDK init-order constraints, failed attempts and why.
-- Write or update `.crash-kit/watch.md`: for each fixed cluster, the issue ids, the version to watch, and every "not verified" item with how to check it in Crashlytics. `crash-kit:verify` reads this file.
+- Write or update `.crash-kit/watch.md` in the format of `${CLAUDE_PLUGIN_ROOT}/references/report-templates.md` (section "watch.md"): per cluster the issue ids, fix commit or `working tree`, `kind`, version to watch, the `signal`, and every "not verified" item with how to check it in Crashlytics. `crash-kit:verify` parses this file. After `crash-kit:ship`, replace `working tree` with the commit hash.
 - List unexplained observations (log lines, warnings) you did not trace. Do not leave them only in chat.
 - Tell the user the next steps: `crash-kit:ship` to commit and open the PR, then `crash-kit:verify` after the release.

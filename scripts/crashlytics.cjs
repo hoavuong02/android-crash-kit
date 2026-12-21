@@ -11,6 +11,7 @@
 //                            [--n 20] [--version "1.0.7 (35)"] [--signal SIGNAL_REGRESSED] [--project DIR] [--json] [--out FILE]
 //                            [--by-version [--rank active|all]]
 //   node crashlytics.cjs note <issueId> --app APP_ID --text "..."
+// <issueId> may be a 6+ char prefix of an id already stored under .crash-kit/.
 'use strict';
 
 const fs = require('fs');
@@ -550,7 +551,42 @@ async function cmdParse(input, flags, root) {
   console.log(JSON.stringify({ ...link, resolvedApp: app }, null, 2));
 }
 
+// Expands a short hex prefix (6-31 chars) to the full 32-hex issue id seen in earlier kit artifacts.
+function expandIssueId(input, root) {
+  const s = String(input || '').trim();
+  if (!/^[0-9a-f]{6,31}$/i.test(s)) return s;
+  const prefix = s.toLowerCase();
+  const found = new Set();
+  const re = new RegExp(`\\b${prefix}[0-9a-f]{${32 - prefix.length}}\\b`, 'gi');
+  const walk = (dir, depth) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name === 'events' || e.name === 'baseline' || depth > 4) continue;
+        if (/^[0-9a-f]{32}$/i.test(e.name) && e.name.toLowerCase().startsWith(prefix)) found.add(e.name.toLowerCase());
+        walk(p, depth + 1);
+      } else if (/\.(json|md)$/.test(e.name)) {
+        try {
+          if (fs.statSync(p).size > 2e6) continue;
+          for (const m of fs.readFileSync(p, 'utf8').match(re) || []) found.add(m.toLowerCase());
+        } catch {}
+      }
+    }
+  };
+  walk(path.join(root, '.crash-kit'), 0);
+  if (found.size === 1) return [...found][0];
+  if (found.size > 1) throw new Error(`Ambiguous issue id prefix ${s}: ${[...found].join(', ')}`);
+  throw new Error(`Issue id prefix ${s} not found under .crash-kit/. Pass the full 32-hex id or a Crashlytics link.`);
+}
+
 async function cmdFetch(input, flags, root) {
+  input = expandIssueId(input, root);
   if (!parseLink(input).issueId) throw new Error('This link has no issue id. Use `top` for issue lists.');
   return withLib((lib) => fetchIssue(lib, input, flags, root));
 }
@@ -792,6 +828,7 @@ async function listTop(lib, flags, root) {
 
 async function cmdNote(issueId, flags, root) {
   if (!flags.text) throw new Error('--text is required');
+  issueId = expandIssueId(issueId, root);
   return withLib(async (lib) => {
     const app = await resolveApp({}, flags, root, lib);
     const note = await lib.notes.createNote(app.appId, issueId, String(flags.text));
@@ -826,4 +863,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseLink, timeWindow, buildDossier, eventDetail, fullText, signature, errorTypes, parseArgs, pickActiveVersion, cmpVersion };
+module.exports = { parseLink, timeWindow, buildDossier, eventDetail, fullText, signature, errorTypes, parseArgs, pickActiveVersion, cmpVersion, expandIssueId };
